@@ -1,0 +1,22 @@
+# Daily Gitea multi-workspace runner
+version: 1schedule: "09:00"
+throttle: 2
+maxIssuesPerMapping: 1
+
+inProgressLabel: "sprint/current"
+reviewLabel: "review"
+blockedLabel: "blocked"
+
+dryRun: false
+stopBeforePush: false
+
+# 无人值守时必须为 true：否则 -p 模式下每次 MCP 工具调用会弹审批，无人点选即变成 User rejected MCP
+forceAllow: true
+
+runnerRoot: "E:/aaa_Ada/gitea-sprint-board/daily-runner"
+worktreeRoot: "E:/yang_x/workSpace-worktree"
+agentBin: "cursor-agent"
+mapPath: "C:/Users/Alpha/.agents/gitea-workspace-map.yaml"
+skillPath: "C:/Users/Alpha/.agents/skills/gitea-issue-execute/SKILL.md"
+executeRefPath: "E:/aaa_Ada/gitea-sprint-board/daily-runner/references/execute-issue.md"
+detectedJsonRefPath: "E:/aaa_Ada/gitea-sprint-board/daily-runner/references/detected-issues-json.md"

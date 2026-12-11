@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 type CronProjectStatus = {
   tag: string
@@ -69,6 +69,10 @@ type ResolveTagsResponse = {
 
 const POLL_MS = 10_000
 
+function issueKey(issue: ResolvedIssue): string {
+  return `${issue.tag}::${issue.repo}#${issue.number}`
+}
+
 function statusClass(status: string): string {
   if (status === 'ok' || status === 'done') return 'cron-status ok'
   if (status === 'running') return 'cron-status running'
@@ -79,6 +83,7 @@ function statusClass(status: string): string {
 export function CronPage() {
   const [resolvedTags, setResolvedTags] = useState<string[]>([])
   const [resolvedIssues, setResolvedIssues] = useState<ResolvedIssue[]>([])
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([])
   const [schedule, setSchedule] = useState('09:00')
   const [dryRun, setDryRun] = useState(false)
   const [task, setTask] = useState<CronTaskInfo | null>(null)
@@ -95,6 +100,17 @@ export function CronPage() {
   const [running, setRunning] = useState(false)
   const logEndRef = useRef<HTMLPreElement>(null)
   const stickBottom = useRef(true)
+
+  const selectedIssues = useMemo(
+    () => resolvedIssues.filter((i) => selectedKeys.includes(issueKey(i))),
+    [resolvedIssues, selectedKeys],
+  )
+
+  const monitorTags = useMemo(() => {
+    const fromSelected = [...new Set(selectedIssues.map((i) => i.tag))]
+    if (fromSelected.length) return fromSelected.sort((a, b) => a.localeCompare(b))
+    return resolvedTags
+  }, [selectedIssues, resolvedTags])
 
   const refreshOverview = useCallback(async (tagList: string[], selectedDay?: string) => {
     const qs = new URLSearchParams()
@@ -123,8 +139,18 @@ export function CronPage() {
     const res = await fetch('/api/cron/resolve-tags')
     const json = (await res.json()) as ResolveTagsResponse
     if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`)
-    setResolvedTags(json.tags || [])
-    setResolvedIssues(json.issues || [])
+    const issues = json.issues || []
+    const tags = json.tags || []
+    setResolvedTags(tags)
+    setResolvedIssues(issues)
+    // 默认全选；重新解析时保留仍存在的勾选，并勾上新增项
+    setSelectedKeys((prev) => {
+      const nextKeys = issues.map(issueKey)
+      if (!prev.length) return nextKeys
+      const kept = prev.filter((k) => nextKeys.includes(k))
+      const added = nextKeys.filter((k) => !prev.includes(k))
+      return [...kept, ...added]
+    })
     return json
   }, [])
 
@@ -183,10 +209,10 @@ export function CronPage() {
     const timer = window.setInterval(() => {
       void (async () => {
         try {
-          await refreshOverview(resolvedTags, day)
+          await refreshOverview(monitorTags, day)
           const next = await refreshLog(activeTag, day)
           if (next?.finished) {
-            await refreshOverview(resolvedTags, day)
+            await refreshOverview(monitorTags, day)
           }
         } catch (e) {
           setError(e instanceof Error ? e.message : String(e))
@@ -195,7 +221,7 @@ export function CronPage() {
     }, POLL_MS)
 
     return () => window.clearInterval(timer)
-  }, [activeTag, day, log?.finished, log?.tag, refreshLog, refreshOverview, resolvedTags])
+  }, [activeTag, day, log?.finished, log?.tag, monitorTags, refreshLog, refreshOverview])
 
   useEffect(() => {
     if (!stickBottom.current || !logEndRef.current) return
@@ -203,14 +229,21 @@ export function CronPage() {
   }, [log?.content, log?.mtimeMs])
 
   useEffect(() => {
-    if (!resolvedTags.length) {
+    if (!monitorTags.length) {
       setActiveTag('')
       return
     }
-    if (!resolvedTags.includes(activeTag)) {
-      setActiveTag(resolvedTags[0])
+    if (!monitorTags.includes(activeTag)) {
+      setActiveTag(monitorTags[0])
     }
-  }, [resolvedTags, activeTag])
+  }, [monitorTags, activeTag])
+
+  const toggleIssue = (key: string) => {
+    setSelectedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
+  }
+
+  const selectAllIssues = () => setSelectedKeys(resolvedIssues.map(issueKey))
+  const clearIssues = () => setSelectedKeys([])
 
   const saveJob = async (opts?: { register?: boolean; unregister?: boolean }) => {
     setSaving(true)
@@ -250,6 +283,10 @@ export function CronPage() {
   }
 
   const runNow = async () => {
+    if (!selectedIssues.length) {
+      setError('请至少勾选一个 issue')
+      return
+    }
     setRunning(true)
     setError(null)
     setJobMessage(null)
@@ -259,7 +296,7 @@ export function CronPage() {
       const res = await fetch('/api/cron/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dryRun }),
+        body: JSON.stringify({ dryRun, issues: selectedIssues }),
       })
       const json = (await res.json()) as {
         ok?: boolean
@@ -272,8 +309,9 @@ export function CronPage() {
       if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`)
       setJobMessage(json.message || '已触发运行')
       const tags = json.tags || []
-      setResolvedTags(tags)
-      setResolvedIssues(json.issues || [])
+      if (json.issues) {
+        setSelectedKeys(json.issues.map(issueKey))
+      }
       if (json.day) setDay(json.day)
       if (!tags.length) return
       const first = tags[0]
@@ -289,10 +327,6 @@ export function CronPage() {
   }
 
   const statusByTag = new Map((overview?.projects || []).map((p) => [p.tag, p]))
-  const issuesByTag = resolvedIssues.reduce<Record<string, ResolvedIssue[]>>((acc, iss) => {
-    ;(acc[iss.tag] ||= []).push(iss)
-    return acc
-  }, {})
 
   return (
     <div className="cron-page">
@@ -337,27 +371,58 @@ export function CronPage() {
             <button type="button" className="btn btn-primary" disabled={running || saving} onClick={() => void runNow()}>
               {running ? '启动中…' : 'Run Now'}
             </button>
-            <button type="button" className="btn" disabled={loading} onClick={() => void resolveTags().catch((e) => setError(String(e)))}>
-              重新解析 Tag
+            <button
+              type="button"
+              className="btn"
+              disabled={loading}
+              onClick={() => void resolveTags().catch((e) => setError(String(e)))}
+            >
+              重新解析
             </button>
           </div>
 
-          <div className="cron-resolved">
+          <div className="cron-issue-picker">
             <div className="cron-tag-picker-head">
-              <strong>Current Sprint → Tag（自动）</strong>
-              <span className="muted">sprint/current，排除 blocked / review</span>
+              <strong>
+                本次构建 Issues
+                <span className="muted">
+                  {' '}
+                  （已选 {selectedIssues.length}/{resolvedIssues.length}）
+                </span>
+              </strong>
+              <div className="cron-tag-picker-actions">
+                <button type="button" className="btn" onClick={selectAllIssues} disabled={!resolvedIssues.length}>
+                  全选
+                </button>
+                <button type="button" className="btn" onClick={clearIssues} disabled={!selectedKeys.length}>
+                  清空
+                </button>
+              </div>
             </div>
-            {resolvedTags.length ? (
-              <div className="cron-resolved-tags">
-                {resolvedTags.map((tag) => (
-                  <span key={tag} className="chip cron-resolved-chip" title={(issuesByTag[tag] || []).map((i) => `#${i.number} ${i.title}`).join('\n')}>
-                    {tag}
-                    <strong>{(issuesByTag[tag] || []).length}</strong>
-                  </span>
-                ))}
+            <p className="form-hint" style={{ margin: '0 0 8px' }}>
+              来自 Current Sprint（sprint/current，排除 blocked / review）。Run Now 只跑勾选项；定时任务未传勾选时跑全部解析结果。
+            </p>
+            {resolvedIssues.length ? (
+              <div className="cron-issue-list">
+                {resolvedIssues.map((iss) => {
+                  const key = issueKey(iss)
+                  return (
+                    <label key={key} className="cron-issue-item" title={iss.labels.join(', ')}>
+                      <input
+                        type="checkbox"
+                        checked={selectedKeys.includes(key)}
+                        onChange={() => toggleIssue(key)}
+                      />
+                      <span className="cron-issue-tag">{iss.tag}</span>
+                      <span className="cron-issue-num">#{iss.number}</span>
+                      <span className="cron-issue-title">{iss.title}</span>
+                      <span className="muted cron-issue-repo">{iss.repo}</span>
+                    </label>
+                  )
+                })}
               </div>
             ) : (
-              <div className="sprint-empty">Current Sprint 暂无符合条件的 tag</div>
+              <div className="sprint-empty">Current Sprint 暂无符合条件的 issue</div>
             )}
           </div>
         </div>
@@ -365,7 +430,7 @@ export function CronPage() {
 
       <div className="toolbar">
         <span className="chip">
-          监视 <strong>{resolvedTags.length}</strong>
+          监视 <strong>{monitorTags.length}</strong> tag / <strong>{selectedIssues.length}</strong> issue
         </span>
         <span className="chip">日志每 10 秒刷新；出现 result.json 后停止</span>
         {overview?.fetchedAt ? (
@@ -401,9 +466,10 @@ export function CronPage() {
       )}
 
       <div className="cron-tabs">
-        {resolvedTags.map((tag) => {
+        {monitorTags.map((tag) => {
           const st = statusByTag.get(tag)
           const status = st?.status || 'idle'
+          const count = selectedIssues.filter((i) => i.tag === tag).length
           return (
             <button
               key={tag}
@@ -412,6 +478,7 @@ export function CronPage() {
               onClick={() => setActiveTag(tag)}
             >
               <span className="cron-tab-name">{tag}</span>
+              <span className="chip">{count}</span>
               <span className={statusClass(status)}>{status}</span>
             </button>
           )

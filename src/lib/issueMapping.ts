@@ -26,6 +26,7 @@ const COLUMN_ALIASES: Record<string, string> = {
 }
 
 const BLOCKED_LABEL = 'blocked'
+const REVIEW_LABEL = 'review'
 
 export function normalizeColumnName(raw: string): string {
   const key = raw.trim().toLowerCase()
@@ -37,8 +38,29 @@ function labelAfterPrefix(name: string, prefix: string): string | null {
   return name.slice(prefix.length).trim()
 }
 
+function hasLabel(issue: GiteaIssue, name: string): boolean {
+  return (issue.labels || []).some((l) => l.name.toLowerCase() === name.toLowerCase())
+}
+
 function hasBlockedLabel(issue: GiteaIssue): boolean {
-  return (issue.labels || []).some((l) => l.name.toLowerCase() === BLOCKED_LABEL)
+  return hasLabel(issue, BLOCKED_LABEL)
+}
+
+/**
+ * 由 Gitea 工作流标签推导列（优先于本地 ticket-state 覆盖）。
+ * - blocked → Blocked
+ * - review（daily-runner 使用的裸标签）→ Review
+ * - status/<列名> → 对应列
+ */
+export function columnFromWorkflowLabels(issue: GiteaIssue, config: AppConfig): string | null {
+  if (hasBlockedLabel(issue)) return 'Blocked'
+  if (hasLabel(issue, REVIEW_LABEL)) return 'Review'
+
+  for (const label of issue.labels || []) {
+    const rest = labelAfterPrefix(label.name, config.statusLabelPrefix)
+    if (rest) return normalizeColumnName(rest)
+  }
+  return null
 }
 
 export function resolveSprint(
@@ -73,16 +95,12 @@ export function resolveColumn(
   repo: string,
   overrides: OverrideMap,
 ): string {
-  // blocked label 优先：有则固定进 Blocked 列
-  if (hasBlockedLabel(issue)) return 'Blocked'
+  // Gitea 工作流标签优先：agent 打上 review/blocked 后，看板刷新即进对应列
+  const fromLabels = columnFromWorkflowLabels(issue, config)
+  if (fromLabels) return fromLabels
 
   const key = issueKey(owner, repo, issue.number)
   if (overrides[key]) return normalizeColumnName(overrides[key])
-
-  for (const label of issue.labels || []) {
-    const rest = labelAfterPrefix(label.name, config.statusLabelPrefix)
-    if (rest) return normalizeColumnName(rest)
-  }
 
   return 'In Progress'
 }
@@ -149,8 +167,9 @@ export function rewritePrefixedLabels(
 
 /**
  * 同步看板列对应的 Gitea 标签：
- * - Blocked 列 → 打 blocked，去掉 status/*
- * - 其它列 → 打 status/<列名>，去掉 blocked
+ * - Blocked 列 → 打 blocked，去掉 status/* 与 review
+ * - Review 列 → 打 review（与 daily-runner 一致），去掉 status/* 与 blocked
+ * - 其它列 → 打 status/<列名>，去掉 blocked / review
  */
 export function labelsForColumn(
   current: { name: string }[],
@@ -158,13 +177,17 @@ export function labelsForColumn(
   column: string,
 ): string[] {
   const normalized = normalizeColumnName(column)
-  const withoutStatus = current
+  const cleaned = current
     .map((l) => l.name)
     .filter((n) => !n.toLowerCase().startsWith(config.statusLabelPrefix.toLowerCase()))
     .filter((n) => n.toLowerCase() !== BLOCKED_LABEL)
+    .filter((n) => n.toLowerCase() !== REVIEW_LABEL)
 
   if (normalized.toLowerCase() === 'blocked') {
-    return [...withoutStatus, BLOCKED_LABEL]
+    return [...cleaned, BLOCKED_LABEL]
   }
-  return [...withoutStatus, statusLabelName(config, normalized)]
+  if (normalized.toLowerCase() === 'review') {
+    return [...cleaned, REVIEW_LABEL]
+  }
+  return [...cleaned, statusLabelName(config, normalized)]
 }

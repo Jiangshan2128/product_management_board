@@ -21,17 +21,21 @@
 - **DryRun 有单**：才 Read `detected-issues-json.md` 并输出结构化块
 - **正式有单**：Read `execute-issue.md`（其中再引用 skill 与 `detected-issues-json.md`）
 
+## 失败重试
+
+`run-all.ps1` 按 `throttle` 并行跑各 tag。某个 tag 的 `run-one` 失败后，会重新排队，等有空闲槽位再试；同一 tag 最多 `maxAttempts` 次（默认 3，含首次），仍失败则放弃并记入 summary。
+
 ## 用法
 
 ```powershell
-# 全部 mapping（受 config.yaml throttle 限制并行）
-.\run-all.ps1
+# 由 board 解析 Current Sprint 后传入 Tags；也可手动指定
+.\run-all.ps1 -Tags T131-online,CST10-standard,HJ01-handsend
 
 # 只跑一条
 .\run-one.ps1 -Tag "HJ01-standard"
 
 # 只列 issue，不改代码（跑完后终端会打印 DETECTED ISSUES 汇总）
-.\run-all.ps1 -DryRun
+.\run-all.ps1 -Tags T131-online,CST10-standard -DryRun
 .\run-one.ps1 -Tag "HJ01-standard" -DryRun
 ```
 

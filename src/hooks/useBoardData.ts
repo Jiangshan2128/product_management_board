@@ -12,12 +12,14 @@ import {
   loadConfig,
   saveConfig,
   saveDevices,
+  saveTicketState,
   saveTicketStatePatch,
   ticketStateToOverrides,
   type TicketStateMap,
 } from '../config/storage'
 import {
   collectColumns,
+  columnFromWorkflowLabels,
   labelsForColumn,
   rewritePrefixedLabels,
   sprintLabelName,
@@ -72,7 +74,24 @@ export function useBoardData() {
           )
         }),
       )
-      setIssues(chunks.flat().sort((a, b) => b.updated_at.localeCompare(a.updated_at)))
+      const boardIssues = chunks.flat().sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+
+      // 若 Gitea 已有 review/blocked/status/*，把本地 column 覆盖同步过去
+      let ticketState = { ...ticketStateRef.current }
+      let ticketDirty = false
+      for (const issue of boardIssues) {
+        const fromLabels = columnFromWorkflowLabels(issue, cfg)
+        if (!fromLabels) continue
+        const key = issueKey(issue.owner, issue.repo, issue.number)
+        if (ticketState[key]?.column === fromLabels) continue
+        ticketState[key] = { ...ticketState[key], column: fromLabels }
+        ticketDirty = true
+      }
+      if (ticketDirty) {
+        ticketStateRef.current = await saveTicketState(ticketState)
+      }
+
+      setIssues(boardIssues)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -138,11 +157,14 @@ export function useBoardData() {
 
     try {
       const nextLabels = labelsForColumn(issue.labels, config, column)
-      // Blocked 用独立 blocked label；其它列用 status/<列名>
+      // Blocked / review 用裸标签；其它列用 status/<列名>
       for (const name of nextLabels) {
-        if (name.toLowerCase() === 'blocked') {
+        const lower = name.toLowerCase()
+        if (lower === 'blocked') {
           await ensureLabel(config, issue.owner, issue.repo, name, 'B60205')
-        } else if (name.toLowerCase().startsWith(config.statusLabelPrefix.toLowerCase())) {
+        } else if (lower === 'review') {
+          await ensureLabel(config, issue.owner, issue.repo, name, 'FBCA04')
+        } else if (lower.startsWith(config.statusLabelPrefix.toLowerCase())) {
           await ensureLabel(config, issue.owner, issue.repo, name)
         }
       }

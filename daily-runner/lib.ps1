@@ -13,6 +13,7 @@ function Read-RunnerConfig {
         schedule            = "09:00"
         throttle            = 2
         maxIssuesPerMapping = 1
+        maxAttempts         = 3
         inProgressLabel     = "sprint/current"
         reviewLabel         = "review"
         blockedLabel        = "blocked"
@@ -39,6 +40,7 @@ function Read-RunnerConfig {
         switch ($k) {
             "throttle" { $cfg.throttle = [int]$v }
             "maxIssuesPerMapping" { $cfg.maxIssuesPerMapping = [int]$v }
+            "maxAttempts" { $cfg.maxAttempts = [Math]::Max(1, [int]$v) }
             "dryRun" { $cfg.dryRun = ($v -eq "true") }
             "stopBeforePush" { $cfg.stopBeforePush = ($v -eq "true") }
             "forceAllow" { $cfg.forceAllow = ($v -eq "true") }
@@ -392,6 +394,32 @@ function Initialize-AgentRoot {
     }
 }
 
+function Get-AllowedIssueNumbersForTag {
+    param(
+        [Parameter(Mandatory = $true)][string]$Tag,
+        [Parameter(Mandatory = $true)][string]$RunnerRoot
+    )
+    $path = Join-Path ($RunnerRoot -replace '/', '\') "cron-selection.json"
+    if (-not (Test-Path -LiteralPath $path)) { return @() }
+    try {
+        $raw = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+        if ($raw.Length -gt 0 -and [int][char]$raw[0] -eq 0xFEFF) { $raw = $raw.Substring(1) }
+        $obj = $raw | ConvertFrom-Json
+        $nums = New-Object System.Collections.Generic.List[int]
+        foreach ($iss in @($obj.issues)) {
+            if ([string]$iss.tag -ne $Tag) { continue }
+            $n = 0
+            if ([int]::TryParse([string]$iss.number, [ref]$n) -and $n -gt 0) {
+                if (-not $nums.Contains($n)) { [void]$nums.Add($n) }
+            }
+        }
+        return @($nums)
+    }
+    catch {
+        return @()
+    }
+}
+
 function Build-AgentPrompt {
     [CmdletBinding()]
     param(
@@ -407,6 +435,13 @@ function Build-AgentPrompt {
     $dry = if ($PSBoundParameters.ContainsKey("DryRunOverride")) { $DryRunOverride } else { [bool]$Config.dryRun }
     $stop = if ($PSBoundParameters.ContainsKey("StopBeforePushOverride")) { $StopBeforePushOverride } else { [bool]$Config.stopBeforePush }
 
+    $allowed = @(Get-AllowedIssueNumbersForTag -Tag ([string]$Job.tag) -RunnerRoot ([string]$Config.runnerRoot))
+    $maxIssues = [int]$Config.maxIssuesPerMapping
+    if ($allowed.Count -gt 0) {
+        $maxIssues = [Math]::Max($maxIssues, $allowed.Count)
+    }
+    $allowedStr = if ($allowed.Count -gt 0) { ($allowed -join ',') } else { "" }
+
     $map = @{
         "{{TAG}}"               = $Job.tag
         "{{REPO}}"              = $Job.repo
@@ -416,7 +451,8 @@ function Build-AgentPrompt {
         "{{IN_PROGRESS_LABEL}}" = $Config.inProgressLabel
         "{{REVIEW_LABEL}}"      = $Config.reviewLabel
         "{{BLOCKED_LABEL}}"     = $Config.blockedLabel
-        "{{MAX_ISSUES}}"        = [string]$Config.maxIssuesPerMapping
+        "{{MAX_ISSUES}}"        = [string]$maxIssues
+        "{{ALLOWED_ISSUE_NUMBERS}}" = $allowedStr
         "{{DRY_RUN}}"           = ($(if ($dry) { "true" } else { "false" }))
         "{{STOP_BEFORE_PUSH}}"  = ($(if ($stop) { "true" } else { "false" }))
         "{{SKILL_PATH}}"        = ($Config.skillPath -replace '\\', '/')

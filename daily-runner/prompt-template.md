@@ -11,6 +11,7 @@
 - REVIEW_LABEL: `{{REVIEW_LABEL}}`
 - BLOCKED_LABEL: `{{BLOCKED_LABEL}}`
 - MAX_ISSUES: `{{MAX_ISSUES}}`
+- ALLOWED_ISSUE_NUMBERS: `{{ALLOWED_ISSUE_NUMBERS}}`
 - DRY_RUN: `{{DRY_RUN}}`
 - STOP_BEFORE_PUSH: `{{STOP_BEFORE_PUSH}}`
 - SKILL_PATH: `{{SKILL_PATH}}`
@@ -21,6 +22,7 @@
 
 1. 全程 Gitea 查询只用 Gitea MCP。选单阶段不要改代码、不要开分支。
 2. 选 issue：`state=open`；labels **精确包含** TAG；包含 IN_PROGRESS_LABEL；**不包含** REVIEW_LABEL；**不包含** BLOCKED_LABEL。最多 MAX_ISSUES 条。
+   - **若 ALLOWED_ISSUE_NUMBERS 非空**（逗号分隔编号，由 board 本次勾选传入）：**只允许处理这些编号**，其它候选一律忽略。
 3. **若没有可执行 issue**：用一两句中文写「本轮无事」及筛选条件摘要，**立即结束**。
    - **禁止** Read `SKILL_PATH` / `EXECUTE_REF_PATH` / `DETECTED_JSON_REF_PATH`
    - **不必**输出 DETECTED_ISSUES_JSON

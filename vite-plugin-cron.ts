@@ -220,19 +220,64 @@ function unregisterSchedule(runnerRoot: string) {
   )
 }
 
-function startRunNow(runnerRoot: string, tags: string[], dryRun: boolean) {
+function writeCronSelection(runnerRoot: string, issues: ResolvedIssue[]) {
+  const file = path.join(runnerRoot, 'cron-selection.json')
+  const payload = {
+    updatedAt: new Date().toISOString(),
+    issues: issues.map((i) => ({
+      tag: i.tag,
+      repo: i.repo,
+      number: i.number,
+      title: i.title,
+      labels: i.labels || [],
+    })),
+  }
+  fs.writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+  return file
+}
+
+function startRunNow(runnerRoot: string, tags: string[], dryRun: boolean, issues: ResolvedIssue[]) {
+  writeCronSelection(runnerRoot, issues)
+
   const runAll = path.join(runnerRoot, 'run-all.ps1')
-  const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', runAll, '-Tags']
-  for (const t of tags) args.push(t)
+  // -File 模式下多个独立 argv 会错绑到其它参数；必须打成逗号串一次传入
+  const args = [
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    runAll,
+    '-Tags',
+    tags.join(','),
+  ]
   if (dryRun) args.push('-DryRun')
+
+  const launchLogDir = path.join(runnerRoot, 'logs', today())
+  fs.mkdirSync(launchLogDir, { recursive: true })
+  const launchLog = path.join(launchLogDir, '_board-launch.log')
+  const out = fs.openSync(launchLog, 'a')
+  const issueSummary = issues.map((i) => `${i.tag}#${i.number}`).join(',')
+  fs.writeFileSync(
+    out,
+    `\n==== ${new Date().toISOString()} tags=${tags.join(',')} issues=${issueSummary} dryRun=${dryRun} ====\n`,
+  )
+
+  // Windows 上 detached:true 会导致 powershell 立刻退出且不跑脚本；
+  // board/vite 进程常驻即可，子进程挂在其下异步跑。
   const child = spawn('powershell.exe', args, {
     cwd: runnerRoot,
-    detached: true,
-    stdio: 'ignore',
+    detached: false,
+    stdio: ['ignore', out, out],
     windowsHide: true,
   })
-  child.unref()
-  return { pid: child.pid ?? null }
+  child.on('error', (err) => {
+    try {
+      fs.writeFileSync(out, `\n[board-spawn-error] ${String(err)}\n`)
+    } catch {
+      // ignore
+    }
+  })
+  return { pid: child.pid ?? null, launchLog }
 }
 
 function parseWorkspaceMap(content: string): WorkspaceMapping[] {
@@ -499,28 +544,58 @@ export function cronPlugin(): Plugin {
           }
 
           if (pathname === '/api/cron/run' && req.method === 'POST') {
-            const body = (await readJsonBody(req)) as { dryRun?: boolean }
+            const body = (await readJsonBody(req)) as {
+              dryRun?: boolean
+              issues?: ResolvedIssue[]
+            }
             const job = readJob(runnerRoot)
             const resolved = await resolveTagsFromCurrentSprint(runnerRoot, dataDir)
-            if (!resolved.tags.length) {
+
+            // 有勾选则只用勾选；定时任务未传 issues 时跑全部解析结果
+            let selected = Array.isArray(body.issues)
+              ? body.issues
+                  .map((i) => ({
+                    tag: String(i.tag || '').trim(),
+                    repo: String(i.repo || '').trim(),
+                    number: Number(i.number),
+                    title: String(i.title || ''),
+                    labels: Array.isArray(i.labels) ? i.labels.map(String) : [],
+                  }))
+                  .filter((i) => i.tag && i.number > 0)
+              : resolved.issues
+
+            // 仅保留仍落在本次解析集合内的条目，避免过期勾选
+            if (resolved.issues.length) {
+              const allowed = new Set(
+                resolved.issues.map((i) => `${i.tag}::${i.repo}#${i.number}`),
+              )
+              selected = selected.filter((i) => allowed.has(`${i.tag}::${i.repo}#${i.number}`))
+            }
+
+            const tags = [...new Set(selected.map((i) => i.tag))].sort((a, b) =>
+              a.localeCompare(b),
+            )
+            if (!tags.length || !selected.length) {
               sendJson(res, 200, {
                 ok: false,
                 tags: [],
-                issues: resolved.issues,
-                message: 'Current Sprint 中没有符合条件的 issue / tag，未启动 runner',
+                issues: selected,
+                resolvedIssues: resolved.issues,
+                message: '未选择任何可执行 issue，未启动 runner',
                 day: today(),
               })
               return
             }
             const dryRun = body.dryRun !== undefined ? Boolean(body.dryRun) : job.dryRun
-            const started = startRunNow(runnerRoot, resolved.tags, dryRun)
+            const started = startRunNow(runnerRoot, tags, dryRun, selected)
             sendJson(res, 200, {
               ok: true,
               pid: started.pid,
-              tags: resolved.tags,
-              issues: resolved.issues,
+              tags,
+              issues: selected,
               dryRun,
-              message: `已启动 run-all（board 传入 tags=${resolved.tags.join(', ')} dryRun=${dryRun}）`,
+              launchLog: started.launchLog,
+              message: `已启动 run-all（tags=${tags.join(', ')} issues=${selected.length} dryRun=${dryRun}）`,
               day: today(),
             })
             return

@@ -195,6 +195,12 @@ export async function saveConfig(config: AppConfig) {
   await persistPut({ config })
 }
 
+export async function saveTicketState(map: TicketStateMap): Promise<TicketStateMap> {
+  saveLocalTicketState(map)
+  await persistPut({ ticketState: map })
+  return map
+}
+
 export async function saveTicketStatePatch(
   key: string,
   patch: TicketState,
@@ -202,9 +208,7 @@ export async function saveTicketStatePatch(
 ): Promise<TicketStateMap> {
   const map = { ...(current || loadLocalTicketState()) }
   map[key] = { ...map[key], ...patch }
-  saveLocalTicketState(map)
-  await persistPut({ ticketState: map })
-  return map
+  return saveTicketState(map)
 }
 
 /** @deprecated 兼容旧调用 */

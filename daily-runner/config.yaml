@@ -1,7 +1,9 @@
 # Daily Gitea multi-workspace runner
-version: 1schedule: "09:00"
+version: 1schedule: "09:34"
 throttle: 2
 maxIssuesPerMapping: 1
+# 每个 tag 子任务最多尝试次数（含首次）；失败后排队等有空位再试
+maxAttempts: 3
 
 inProgressLabel: "sprint/current"
 reviewLabel: "review"

@@ -807,6 +807,64 @@ button {
   color: var(--jira-blue);
 }
 
+.cron-tag-picker-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.cron-issue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--jira-border);
+  border-radius: var(--radius);
+  padding: 8px;
+  background: #fafbfc;
+}
+
+.cron-issue-item {
+  display: grid;
+  grid-template-columns: 18px 140px 64px minmax(120px, 1fr) minmax(100px, 0.8fr);
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  padding: 6px 8px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.cron-issue-item:hover {
+  background: white;
+}
+
+.cron-issue-tag {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cron-issue-num {
+  color: var(--jira-blue);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.cron-issue-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cron-issue-repo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
 .cron-tabs {
   display: flex;
   flex-wrap: wrap;
